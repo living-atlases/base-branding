@@ -16,9 +16,9 @@ export function drawInstChart(echarts, container) {
       // only slices over 3% get a label (the tooltip names the rest) and long names wrap
       series: {
         minShowLabelAngle: 360 * 0.03,
-        // aligned to the edges of the box, so a long name is cut there and not by the box
+        // aligned to the edges of the box, so a long name wraps there and is not cut by the box
         label: {
-          color: '#1c2a30', fontSize: 11, fontWeight: 600, width: 120, overflow: 'truncate',
+          color: '#1c2a30', fontSize: 11, fontWeight: 600, width: 120, overflow: 'break', lineHeight: 13,
           alignTo: 'edge', edgeDistance: 8
         },
         labelLine: { length: 10, length2: 0 },
