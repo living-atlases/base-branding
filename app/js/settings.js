@@ -77,7 +77,7 @@ export default {
     ]
   },
   // Home widgets, all on by default: each one draws only when it is true here and its container is on the page
-  // (indexBody.html has all of them). Charts load Highcharts from this branding on demand.
+  // (indexBody.html has all of them). Charts load ECharts from this branding on demand.
   homeWidgets: {
     stats: true, // big numbers: occurrences, datasets, institutions, species (#stats_*)
     taxoChart: true, // records by kingdom, drilling down to species (#taxo-container)

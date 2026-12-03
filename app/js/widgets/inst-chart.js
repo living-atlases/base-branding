@@ -1,42 +1,32 @@
 import i18n from 'i18next';
-import { biocacheService, hubQuery, label, pieColors, getJSON, openRecords, titleStyle } from './charts.js';
+import { biocacheService, hubQuery, label, pieColors, getJSON, openRecords, pieOption, mountChart } from './charts.js';
 
 // Records by institution; a slice opens that institution's records in the occurrence search
 
-export function drawInstChart(Highcharts, container) {
+export function drawInstChart(echarts, container) {
   return getJSON(`${biocacheService}/occurrence/facets?${hubQuery}&facets=institution_uid&pageSize=0`).then(data => {
     const fieldResult = (data[0] && data[0].fieldResult) || [];
-    Highcharts.chart(container, {
-      chart: {
-        type: 'pie',
-        events: {
-          drilldown(e) { openRecords(encodeURIComponent(e.point.fq)); }
-        }
-      },
-      credits: false,
-      title: { text: label(i18n.t('index.stats.institutions')), style: titleStyle },
-      legend: { enabled: false },
-      plotOptions: {
-        pie: {
-          allowPointSelect: true, cursor: 'pointer', colors: pieColors(Highcharts, 'inst'),
-          // Highcharts shrinks the pie to make room for every label, and with dozens of long
-          // institution names it ends up a coin: fix its size and label only the big slices
-          // (the tooltip names the rest)
-          size: '70%',
-          dataLabels: {
-            minFontSize: 8, distance: 16,
-            filter: { property: 'percentage', operator: '>', value: 3 },
-            style: { width: '130px', textOverflow: 'clip' }
-          }
+    const chart = mountChart(echarts, container);
+    chart.setOption(pieOption({
+      title: i18n.t('index.stats.institutions'),
+      seriesName: i18n.t('index.stats.records'),
+      colors: pieColors('inst'),
+      data: fieldResult.map(r => ({ name: label(r.label), fq: r.fq, value: r.count })),
+      // With dozens of long institution names the labels would not fit: the pie keeps its size,
+      // only slices over 3% get a label (the tooltip names the rest) and long names wrap
+      series: {
+        minShowLabelAngle: 360 * 0.03,
+        // aligned to the edges of the box, so a long name is cut there and not by the box
+        label: {
+          color: '#1c2a30', fontSize: 11, fontWeight: 600, width: 120, overflow: 'truncate',
+          alignTo: 'edge', edgeDistance: 8
         },
-        series: { borderWidth: 0, dataLabels: { enabled: true } }
-      },
-      series: [{
-        name: label(i18n.t('index.stats.records')),
-        colorByPoint: true,
-        data: fieldResult.map(r => ({ name: label(r.label), fq: r.fq, y: r.count, drilldown: true }))
-      }],
-      drilldown: { series: [] }
+        labelLine: { length: 10, length2: 0 },
+        labelLayout: { hideOverlap: true }
+      }
+    }));
+    chart.on('click', ({ data: point }) => {
+      if (point && point.fq) openRecords(encodeURIComponent(point.fq));
     });
   });
 }

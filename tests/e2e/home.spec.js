@@ -1,9 +1,7 @@
 // The home page (dist/index.html): hero carousel and the optional widgets of settings.homeWidgets.
 //
-// The charts draw a pie with Highcharts and walk into it with the drilldown module. Highcharts 11
-// still initialises modules with a factory and 12 dropped it, so a bump past 11 breaks the
-// drilldown silently: the pie still renders and the click does nothing. These tests click, which
-// is what catches it.
+// The charts are ECharts pies drawn as SVG (js/echarts/echarts.js, loaded on demand). The taxonomic
+// one drills down on a click: these tests click the slices with the mouse, as a visitor does.
 //
 // Served through page.route under the base URL of the build, with the services stubbed.
 // Run after `npm run build`.
@@ -38,17 +36,46 @@ async function openHome(page, { kingdoms, institutions, lang = 'en' } = {}) {
   return { base };
 }
 
-const slices = (page, container) => page.locator(`#${container} .highcharts-series path.highcharts-point`);
+// What the ECharts instance of a container draws: the slices (name, fill, the point in the
+// middle of each one, in viewport coordinates), the title and the size of the pie and its box
+const pie = (page, container) => page.evaluate(id => {
+  const box = document.querySelector(`#${id} .la-chart__canvas`);
+  const chart = box && window.__laECharts && window.__laECharts.getInstanceByDom(box);
+  const series = chart && chart.getModel().getSeriesByIndex(0);
+  if (!series) return { slices: [] };
+  const data = series.getData();
+  const rect = box.getBoundingClientRect();
+  const slices = data.mapArray(i => {
+    const l = data.getItemLayout(i);
+    const a = (l.startAngle + l.endAngle) / 2;
+    return {
+      name: data.getName(i), fill: data.getItemVisual(i, 'style').fill,
+      x: rect.left + l.cx + Math.cos(a) * l.r * 0.6,
+      y: rect.top + l.cy + Math.sin(a) * l.r * 0.6,
+      r: l.r
+    };
+  });
+  return {
+    slices, title: chart.getOption().title[0].text,
+    diameter: slices.length ? slices[0].r * 2 : 0, box: Math.min(chart.getWidth(), chart.getHeight())
+  };
+}, container);
+const sliceCount = async (page, container) => (await pie(page, container)).slices.length;
 
-// The pie grows into place with an entry animation, and for the first frames a slice is a sliver
-// that Playwright refuses to click. Wait for it to have real size and click it like a visitor.
-const clickSlice = async (page, container) => {
-  const slice = slices(page, container).first();
+// The pie grows into place with an entry animation, and for its first frames the middle of a
+// slice may be empty: wait until the slice is drawn under that point and click it there.
+const clickSlice = async (page, container, n = 0) => {
+  await page.locator(`#${container}`).scrollIntoViewIfNeeded();
+  let slice;
   await expect.poll(async () => {
-    const box = await slice.boundingBox();
-    return box ? Math.round(Math.min(box.width, box.height)) : 0;
-  }, { message: 'the pie slice never grew past its entry animation' }).toBeGreaterThan(20);
-  await slice.click();
+    slice = (await pie(page, container)).slices[n];
+    if (!slice) return false;
+    return page.evaluate(({ id, x, y, fill }) => {
+      const el = document.elementFromPoint(x, y);
+      return Boolean(el && el.closest(`#${id}`) && el.tagName === 'path' && el.getAttribute('fill') === fill);
+    }, { id: container, ...slice });
+  }, { message: 'the pie slice never grew past its entry animation' }).toBe(true);
+  await page.mouse.click(slice.x, slice.y);
 };
 
 test.describe('hero', () => {
@@ -158,77 +185,89 @@ test.describe('home charts', () => {
   test('the taxonomic pie renders the kingdoms it was given, with a translated title', async ({ page }) => {
     await openHome(page);
     await expect(page.locator('#la-home-charts')).toBeVisible();
-    await expect(slices(page, 'taxo-container')).toHaveCount(KINGDOMS.length);
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBe(KINGDOMS.length);
     for (const container of ['taxo-container', 'inst-container']) {
-      const title = page.locator(`#${container} text.highcharts-title`);
-      await expect(title).toContainText(/\S/);
-      await expect(title).not.toContainText('index.');
+      await expect.poll(async () => (await pie(page, container)).title || '').toMatch(/\S/);
+      const { title } = await pie(page, container);
+      expect(title).not.toContain('index.');
+      await expect(page.locator(`#${container} svg text`).filter({ hasText: title })).toHaveCount(1);
     }
   });
 
-  // Highcharts 11 sizes text in em of the chart's font-size, and the module pages set a small
-  // root size: without an explicit chart font-size the data labels came out at 7px.
+  // The module pages set a small root font-size (10 or 14px): the labels must not follow it
   test('the data labels are readable, not shrunk by the page root size', async ({ page }) => {
     await openHome(page);
-    await expect(slices(page, 'taxo-container')).toHaveCount(KINGDOMS.length);
-    const size = await page.locator('#taxo-container .highcharts-data-labels text').first()
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBe(KINGDOMS.length);
+    const size = await page.locator('#taxo-container svg text').filter({ hasText: KINGDOMS[0].label }).first()
       .evaluate(e => parseFloat(getComputedStyle(e).fontSize));
     expect(size).toBeGreaterThanOrEqual(10);
   });
 
-  test('clicking a kingdom drills into it, so the drilldown module is loaded', async ({ page }) => {
+  test('clicking a kingdom drills into it, and the back button returns', async ({ page }) => {
     await openHome(page);
-    await expect(slices(page, 'taxo-container')).toHaveCount(KINGDOMS.length);
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBe(KINGDOMS.length);
+    await expect(page.locator('#taxo-container .la-chart__back')).toBeHidden();
 
     const drilled = page.waitForRequest(r => r.url().includes('/breakdown.json') && r.url().includes('name='));
     await clickSlice(page, 'taxo-container');
-    await drilled;
-    await expect(slices(page, 'taxo-container')).toHaveCount(PHYLA.length);
+    expect((await drilled).url()).toContain('name=Plantae');
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBe(PHYLA.length);
 
     // None of them may be white: the page behind is, so such a slice reads as missing.
-    const fills = await slices(page, 'taxo-container').evaluateAll(ps => ps.map(p => p.getAttribute('fill')));
-    const washedOut = fills.filter(fill => {
-      const [r, g, b] = (fill.match(/\d+/g) || []).map(Number);
+    const washedOut = (await pie(page, 'taxo-container')).slices.map(s => s.fill).filter(fill => {
+      const [r, g, b] = fill.match(/[\da-f]{2}/gi).map(h => parseInt(h, 16));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b > 240;
     });
     expect(washedOut, 'a slice is too pale to tell from the page behind it').toEqual([]);
 
     // The records button opens the search of the drilled level
-    await page.locator('#taxo-container .highcharts-button').filter({ hasText: /\S/ }).first().click();
+    await page.locator('#taxo-container .la-chart__records').click();
     await expect.poll(() => page.evaluate(() => window.__opened.length)).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.__opened[0])).toContain('kingdom%3A%22Plantae%22');
+
+    // The back button names the level it returns to and goes back to the kingdoms
+    const back = page.locator('#taxo-container .la-chart__back');
+    await expect(back).toBeVisible();
+    await expect(back).not.toContainText('index.');
+    await back.click();
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBe(KINGDOMS.length);
+    await expect(back).toBeHidden();
+    await expect(page.locator('#taxo-container .la-chart__records')).toBeHidden();
   });
 
   test('the institutions pie renders and a slice opens its records search', async ({ page }) => {
     await openHome(page);
-    await expect(slices(page, 'inst-container')).toHaveCount(INSTITUTIONS.length);
+    await expect.poll(() => sliceCount(page, 'inst-container')).toBe(INSTITUTIONS.length);
     await clickSlice(page, 'inst-container');
     await expect.poll(() => page.evaluate(() => window.__opened)).toContain(
       `${settings.services.biocache.url}/occurrences/search?fq=${encodeURIComponent(INSTITUTIONS[0].fq)}`
     );
   });
 
-  // Highcharts shrinks a pie to make room for its labels: with dozens of long institution names
-  // it was left a coin in the middle of its box
+  // With dozens of long institution names the pie must keep its size, not shrink to a coin in
+  // the middle of its box to make room for the labels
   test('the institutions pie keeps its size with many long names', async ({ page }) => {
     const institutions = Array.from({ length: 40 }, (_, i) => ({
       label: `Departamento de Biología Vegetal ${i + 1}, Facultad de Ciencias, Universidad de Wakanda`,
       fq: `institution_uid:in${i + 1}`, count: 40000 - i * 900
     }));
     await openHome(page, { institutions });
-    await expect(slices(page, 'inst-container')).toHaveCount(institutions.length);
-    const { diameter, box } = await page.evaluate(() => {
-      const c = window.Highcharts.charts.find(ch => ch && ch.renderTo.id === 'inst-container');
-      return { diameter: c.series[0].center[2], box: Math.min(c.plotWidth, c.plotHeight) };
-    });
-    expect(diameter).toBeGreaterThanOrEqual(box * 0.65);
+    await expect.poll(() => sliceCount(page, 'inst-container')).toBe(institutions.length);
+    const { diameter, box } = await pie(page, 'inst-container');
+    expect(diameter).toBeGreaterThanOrEqual(box * 0.6);
   });
 
   test('names from the API are shown as text, never as markup', async ({ page }) => {
     const evil = '<img src=x onerror="window.__xss=1">Evil';
     await openHome(page, { kingdoms: [{ label: evil, count: 10 }, ...KINGDOMS] });
-    await expect(slices(page, 'taxo-container')).toHaveCount(KINGDOMS.length + 1);
-    await expect(page.locator('#taxo-container')).toContainText('Evil');
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBe(KINGDOMS.length + 1);
+    await expect(page.locator('#taxo-container svg')).toContainText('Evil');
+    // The label is text, and the tooltip (HTML) shows the name escaped
+    await expect(page.locator('#taxo-container svg text').filter({ hasText: evil })).toHaveCount(1);
+    await page.locator('#taxo-container').scrollIntoViewIfNeeded();
+    const { slices } = await pie(page, 'taxo-container');
+    await page.mouse.move(slices[0].x, slices[0].y);
+    await expect(page.locator('#taxo-container')).toContainText('<img src=x');
     expect(await page.evaluate(() => window.__xss)).toBeUndefined();
     expect(await page.locator('#taxo-container img').count()).toBe(0);
   });
@@ -260,7 +299,7 @@ test.describe('data hub', () => {
     page.on('request', r => asked.push(decodeURIComponent(r.url())));
     await openHome(page);
     await expect(page.locator('#accordion-home-institutions .la-entity')).toHaveCount(30);
-    await expect(slices(page, 'taxo-container').first()).toBeVisible();
+    await expect.poll(() => sliceCount(page, 'taxo-container')).toBeGreaterThan(0);
     expect(asked.some(u => u.includes(`/ws/dataHub/${settings.dataHub}`))).toBe(true);
     for (const u of asked.filter(x => x.includes('/breakdown.json') || x.includes('/occurrence/facets'))) {
       expect(u).toContain(`data_hub_uid:${settings.dataHub}`);
@@ -283,8 +322,9 @@ test.describe('stats', () => {
   });
 });
 
-test('pages without chart containers never download Highcharts', async ({ page }) => {
-  expect(readDist('js/init.js')).not.toContain('Highcharts JS v');
+test('pages without chart containers never download ECharts', async ({ page }) => {
+  expect(readDist('js/echarts/echarts.js')).toContain('ECharts');
+  expect(readDist('js/init.js')).not.toContain('zrender');
   const requested = [];
   const base = brandingBase();
   await page.route('**/*', route => {
@@ -296,15 +336,13 @@ test('pages without chart containers never download Highcharts', async ({ page }
   await page.goto(`${base}/testPage.html?lang=en`);
   await page.waitForLoadState('load');
   await page.waitForFunction(() => window.i18next && window.i18next.isInitialized);
-  expect(requested.filter(p => p.includes('highcharts'))).toEqual([]);
+  expect(requested.filter(p => p.includes('echarts'))).toEqual([]);
 });
 
-test('highcharts is 11.x and not a version with a known advisory', () => {
-  // <11.4.9 carries GHSA-5793-x2q3-c3q7 and GHSA-rmqc-xvr3-v46c; 12 breaks the drilldown (above)
+// Highcharts needs a commercial licence; ECharts is Apache-2.0. Nothing may bring it back.
+test('Highcharts is gone: not a dependency and not in the build', () => {
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
-  const entry = lock.packages['node_modules/highcharts'];
-  expect(entry, 'highcharts is not in package-lock.json').toBeTruthy();
-  const [major, minor, patch] = entry.version.split('.').map(Number);
-  expect(major).toBe(11);
-  expect(minor > 4 || (minor === 4 && patch >= 9), `highcharts ${entry.version} is below 11.4.9`).toBe(true);
+  expect(lock.packages['node_modules/highcharts']).toBeUndefined();
+  expect(fs.existsSync(path.join(root, 'dist/js/highcharts'))).toBe(false);
+  for (const f of ['js/init.js', 'js/echarts/echarts.js']) expect(readDist(f)).not.toMatch(/Highcharts/);
 });

@@ -5,11 +5,9 @@ import { brandingBase } from '../utils/base-url.js';
 
 // Shared bits of the home charts (taxo-chart.js, inst-chart.js).
 //
-// Highcharts is not bundled: the first chart loads js/highcharts/{highcharts,drilldown}.js from
-// this branding, so pages without charts never download it. They are classic scripts, so they load
-// cross-origin without CORS, and the drilldown module registers itself on window.Highcharts.
-// Highcharts stays on 11.x: 12 dropped the factory initialisation of modules and the drilldown
-// breaks silently with it (tests/e2e/home-charts.spec.js clicks into a pie to catch that).
+// ECharts is not bundled: the first chart loads js/echarts/echarts.js from this branding, so
+// pages without charts never download it. It is a classic script (scripts/build-echarts.mjs), so
+// it loads cross-origin without CORS, and it sets window.__laECharts.
 
 export const biocache = settings.services.biocache.url;
 // With isDevel the charts read ALA's services, so a portal without data yet (or the demo) shows
@@ -30,54 +28,34 @@ const loadScript = src => new Promise((resolve, reject) => {
 });
 
 let loading = null;
-export function loadHighcharts() {
-  if (loading) return loading;
-  const has = () => window.Highcharts && window.Highcharts.Chart;
-  const hasDrilldown = () => has() && window.Highcharts.Chart.prototype.addSeriesAsDrilldown;
-  loading = (has() ? Promise.resolve() : loadScript(`${brandingBase}/js/highcharts/highcharts.js`))
-    .then(() => (hasDrilldown() ? null : loadScript(`${brandingBase}/js/highcharts/drilldown.js`)))
-    .then(() => {
-      const Highcharts = window.Highcharts;
-      const fmt = new Intl.NumberFormat(i18n.resolvedLanguage || 'en').formatToParts(1234.5);
-      const part = t => (fmt.find(p => p.type === t) || {}).value;
-      Highcharts.setOptions({
-        // Highcharts 11 sizes every label in em of the chart's own font-size, which defaults to
-        // 1rem; the module pages set html{font-size} to 10 or 14px, so pin it to a px size.
-        chart: { style: { fontSize: '16px', fontFamily: getComputedStyle(document.body).getPropertyValue('--la-font').trim() || 'sans-serif' } },
-        lang: {
-          loading: i18n.t('index.charts.loading'),
-          thousandsSep: part('group') || ',',
-          decimalPoint: part('decimal') || '.'
-        },
-        // What walks back up a drilldown is the breadcrumbs component; showFullPath keeps it to
-        // one button, and {level.name} is the level being returned to.
-        drilldown: {
-          breadcrumbs: { showFullPath: false, format: `◁ ${escapeHtml(i18n.t('index.charts.back'))} {level.name}` },
-          // The labels of drillable slices default to underlined dark blue links
-          activeDataLabelStyle: { color: '#1c2a30', textDecoration: 'none', fontWeight: '600' }
-        }
-      });
-      return Highcharts;
-    });
+export function loadECharts() {
+  if (!loading) {
+    loading = (window.__laECharts ? Promise.resolve() : loadScript(`${brandingBase}/js/echarts/echarts.js`))
+      .then(() => window.__laECharts);
+  }
   return loading;
 }
 
+// The palette that a number in settings.chartColors picks a colour of (the earlier hub settings
+// gave an index of the Highcharts palette, these are its colours)
+const palette = ['#2caffe', '#544fc5', '#00e272', '#fe6a35', '#6b8abc', '#d568fb', '#2ee0ca', '#fa4b42', '#feb56a', '#91e8e1'];
+
 // Ten shades of one colour, from a bit darker to much lighter, and no further than that: a slice
 // close to white reads as missing on a white page.
-export const pieColors = (Highcharts, which) => {
+export const pieColors = which => {
   const custom = (settings.chartColors || {})[which];
   const { colors } = resolveBrand(settings);
-  // a number is an entry of the Highcharts palette (hex colours), as the earlier hub settings had
   const base = typeof custom === 'number'
-    ? Highcharts.getOptions().colors[custom]
+    ? palette[custom % palette.length]
     : custom || (which === 'inst' ? colors.accent : colors.primary);
   return Array.from({ length: 10 }, (v, i) => (i < 2
     ? mix(base, '#000000', 0.25 - i * 0.125)
     : mix(base, '#ffffff', ((i - 1) * 0.6) / 8)));
 };
 
-// Names come from the API: Highcharts parses labels as a small HTML subset, so escape them
-export const label = name => (name ? escapeHtml(name) : escapeHtml(i18n.t('index.charts.unnamed')));
+// ECharts draws labels and titles as text, so names from the API go as they are; only the
+// tooltip is HTML, and its formatter escapes them
+export const label = name => name || i18n.t('index.charts.unnamed');
 
 export const getJSON = url => fetch(url).then(r => {
   if (!r.ok) throw new Error(`${r.status} ${url}`);
@@ -89,4 +67,49 @@ export const openRecords = fq => {
   if (w) w.focus();
 };
 
-export const titleStyle = { fontSize: '20px', fontWeight: 700 };
+const number = () => new Intl.NumberFormat(i18n.resolvedLanguage || 'en');
+
+// The options both pies share: title on top, a dark label on each slice, and a tooltip with the
+// slice, the level it belongs to and its records
+export function pieOption({ title, seriesName, data, colors, series = {} }) {
+  const fmt = number();
+  const font = getComputedStyle(document.body).getPropertyValue('--la-font').trim() || 'sans-serif';
+  return {
+    textStyle: { fontFamily: font },
+    color: colors,
+    title: { text: title, left: 'center', top: 6, textStyle: { fontSize: 20, fontWeight: 700, color: '#333333', fontFamily: font } },
+    tooltip: {
+      trigger: 'item',
+      textStyle: { fontSize: 12, fontFamily: font },
+      formatter: p => `${escapeHtml(p.name)}<br>${p.marker}${escapeHtml(p.seriesName)}: <b>${fmt.format(p.value)}</b>`
+    },
+    series: [{
+      type: 'pie',
+      name: seriesName,
+      data,
+      center: ['50%', '55%'],
+      radius: '65%',
+      selectedMode: 'single',
+      selectedOffset: 10,
+      cursor: 'pointer',
+      itemStyle: { borderWidth: 0 },
+      label: { color: '#1c2a30', fontSize: 11, fontWeight: 600 },
+      labelLine: { length: 12, length2: 16 },
+      emphasis: { scaleSize: 6 },
+      ...series
+    }]
+  };
+}
+
+// An ECharts instance in its own box inside the container, so the container can hold controls
+// too, and redrawn to the size of the box when it changes (ECharts does not follow it)
+export function mountChart(echarts, container) {
+  const box = document.createElement('div');
+  box.className = 'la-chart__canvas';
+  container.append(box);
+  const chart = echarts.init(box, null, { renderer: 'svg' });
+  if (window.ResizeObserver) new ResizeObserver(() => chart.resize()).observe(box);
+  return chart;
+}
+
+export const loadingText = () => ({ text: i18n.t('index.charts.loading'), color: '#888888', textColor: '#333333', maskColor: 'rgba(255, 255, 255, 0.6)' });

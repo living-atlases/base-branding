@@ -10,6 +10,7 @@ import { VitePluginRadar } from 'vite-plugin-radar';
 import { globSync } from 'tinyglobby';
 import { resolveBrand, logoSvg, defaultLogo } from './app/js/utils/brand.js';
 import { brandCss, brandTokens, writeBrandAssets, stripFontImports, fontFile } from './scripts/branding.mjs';
+import { ensureECharts } from './scripts/build-echarts.mjs';
 
 const buildTimestamp = Date.now();
 
@@ -397,9 +398,8 @@ const copyCommands = [
   // copy contents, so neither races the other creating app/themes/<theme>
   ...(cleanBased ? [{ src: `app/themes/${theme}/*`, dest: `app/themes/${theme}` },
     { src: 'app/themes/clean/fonts/*', dest: `app/themes/${theme}/fonts` }] : []),
-  // Highcharts, loaded on demand by the chart widgets (app/js/widgets/charts.js)
-  { src: 'node_modules/highcharts/highcharts.js', dest: 'js/highcharts' },
-  { src: 'node_modules/highcharts/modules/drilldown.js', dest: 'js/highcharts' },
+  // ECharts, loaded on demand by the chart widgets (app/js/widgets/charts.js)
+  { src: ensureECharts(), dest: 'js/echarts' },
   { src: 'app/assets/images/*', dest: 'images' },
   { src: 'app/assets/locales/*', dest: 'locales' }
 ];

@@ -3,14 +3,14 @@ import settings from '../settings';
 import { whenI18n, onReady } from '../utils/i18n-ready.js';
 import { widgetsOf } from '../utils/defaults.js';
 import { mountStats } from './stats.js';
-import { loadHighcharts } from './charts.js';
+import { loadECharts } from './charts.js';
 import { drawTaxoChart } from './taxo-chart.js';
 import { drawInstChart } from './inst-chart.js';
 import { mountInstitutions } from './institutions.js';
 
 // Optional home widgets. Each one draws only when settings.homeWidgets turns it on AND its
 // container is on the page, so module pages (which load this file through banner.html) do
-// nothing, and a portal that turns the charts off never downloads Highcharts.
+// nothing, and a portal that turns the charts off never downloads ECharts.
 // A section with the la-widgets class around the containers is shown once one of them draws.
 
 const on = widgetsOf(settings);
@@ -34,8 +34,8 @@ whenI18n(() => {
     if (!on[key] || !container) continue;
     reveal(container);
     container.classList.add('is-loading');
-    loadHighcharts()
-      .then(Highcharts => draw(Highcharts, container))
+    loadECharts()
+      .then(echarts => draw(echarts, container))
       .then(() => container.classList.remove('is-loading'))
       .catch(err => {
         console.error(err);

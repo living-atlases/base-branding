@@ -74,7 +74,7 @@ How it works:
 - The header and footer CSS (`app/themes/clean/css/la-brand.css`, `la-header-bs3.css` and `app/bs5/branding-bs5.css`) reaches every page of every module and CAS, so all of it stays under the `la-*` classes, and sizes are in px because the modules set different `html { font-size }`.
 - The footer is one file for both builds: `app/themes/clean/assets/footer.html`. On pages shorter than the window, `app/js/footer-bottom.js` moves it down to the bottom (by its top margin only: no `html`/`body` CSS, which would fight the module layouts). The Bootstrap 3 header is `app/themes/clean/assets/banner.html`, the Bootstrap 5 one `app/bs5/banner.mustache`: keep their menus in step.
 - The home is `app/themes/clean/assets/indexBody.html`, filled by `app/js/home/` (hero carousel, cards, partners) and `app/js/widgets/` (numbers, charts, institutions). Credits and names from the APIs are written as text, never as HTML.
-- The charts load Highcharts 11 from `js/highcharts/` only when they draw, so a portal without them doesn't download it. Highcharts stays on 11.x: 12 breaks the drilldown (`tests/e2e/home.spec.js` checks it).
+- The charts are [ECharts](https://echarts.apache.org) (Apache-2.0) pies drawn as SVG. `scripts/build-echarts.mjs` bundles only what they need (`app/js/widgets/echarts-lib.js`) into `js/echarts/echarts.js`, and they load it only when they draw, so a portal without them doesn't download it. `vite.config.js` rebuilds it when ECharts or that entry change.
 
 ### Optional home widgets
 
@@ -90,9 +90,9 @@ All four are on by default; set a key of `homeWidgets` to `false` to turn one of
 - `dataHub`: `null` counts the whole portal; a data hub uid (`'dh1'`) limits every widget to that hub (`q=data_hub_uid:<uid>`, and only its member institutions).
 - `dataHubToFlag` and `flagBadge` (`image`, `title`, `url`): institutions of that other hub get a badge in the institution cards (a text pill when there is no `image`).
 - `institutionsExclude`: institution uids left out of the cards. `institutionsShow` (12 by default): cards shown before a "show all" button; a longer list also gets a filter by name.
-- `chartColors` (`taxo`, `inst`): base colour of each pie, `#hex` or an index of the Highcharts palette; by default the brand primary and accent.
+- `chartColors` (`taxo`, `inst`): base colour of each pie, `#hex` or an index (0-9) of the palette the earlier Highcharts charts had; by default the brand primary and accent.
 - Chart texts are the `index.stats.*` and `index.charts.*` keys of the locales; names from the APIs are written as text.
-- Highcharts 11 is copied to `js/highcharts/` and loaded only when a chart draws. To put a widget in a page of your own, add its container (and a `.la-widgets` section if you want it hidden until it draws): `js/init.js` does the rest.
+- ECharts is in `js/echarts/echarts.js` and loaded only when a chart draws. To put a widget in a page of your own, add its container (and a `.la-widgets` section if you want it hidden until it draws): `js/init.js` does the rest.
 
 ### Fonts
 
