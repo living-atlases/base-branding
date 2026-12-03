@@ -14,6 +14,7 @@
         "scripts/build-bs5.mjs",
         "scripts/build-bs3.mjs",
         "scripts/build-commonui.mjs",
+        "scripts/build-echarts.mjs",
         "scripts/locks/*.json",
         "package.json",
         "package-lock.json",
