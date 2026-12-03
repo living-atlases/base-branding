@@ -255,6 +255,16 @@ test.describe('home charts', () => {
     await expect.poll(() => sliceCount(page, 'inst-container')).toBe(institutions.length);
     const { diameter, box } = await pie(page, 'inst-container');
     expect(diameter).toBeGreaterThanOrEqual(box * 0.6);
+    // Only the biggest slices get a label, of two lines at most: with all forty, or with long
+    // names wrapped to five lines, they piled up and the biggest ones were left without one
+    const labels = await page.evaluate(() => {
+      const c = window.__laECharts.getInstanceByDom(document.querySelector('#inst-container .la-chart__canvas'));
+      return c.getOption().series[0].data.filter(d => !(d.label && d.label.show === false)).map(d => d.name);
+    });
+    expect(labels).toEqual(institutions.slice(0, 8).map(i => i.label));
+    const text = page.locator('#inst-container svg text');
+    await expect(text.filter({ hasText: 'Biología Vegetal 1,' })).toHaveCount(1);
+    await expect(text.filter({ hasText: 'Universidad de Wakanda' })).toHaveCount(0);
   });
 
   test('names from the API are shown as text, never as markup', async ({ page }) => {
